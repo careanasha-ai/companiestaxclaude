@@ -1,0 +1,118 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum ConnectionProvider {
+  COMPANIES_HOUSE_FILING
+  HMRC_VAT
+  HMRC_CT
+  XERO
+  QUICKBOOKS
+  SAGE
+  SHOPIFY
+  WOOCOMMERCE
+  EBAY
+}
+
+enum ConnectionStatus {
+  PENDING
+  ACTIVE
+  EXPIRED
+  REVOKED
+}
+
+enum FilingType {
+  VAT_RETURN
+  CH_ACCOUNTS
+  CH_CONFIRMATION_STATEMENT
+  CT600
+}
+
+enum FilingStatus {
+  DRAFT
+  AWAITING_PAYMENT
+  QUEUED
+  SUBMITTING
+  SUBMITTED
+  ACCEPTED
+  REJECTED
+  FAILED
+}
+
+model User {
+  id           String     @id @default(cuid())
+  email        String     @unique
+  passwordHash String
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+  businesses   Business[]
+}
+
+model Business {
+  id              String       @id @default(cuid())
+  userId          String
+  user            User         @relation(fields: [userId], references: [id])
+  name            String
+  companyNumber   String?      // Companies House registration number, if applicable
+  vatNumber       String?
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+  connections     Connection[]
+  filings         FilingSubmission[]
+
+  @@index([companyNumber])
+}
+
+// One OAuth grant per business per external system. This business model is
+// "user-restricted" access: each business authorises its own HMRC/Companies
+// House account directly, rather than the platform acting as an HMRC agent.
+model Connection {
+  id           String             @id @default(cuid())
+  businessId   String
+  business     Business           @relation(fields: [businessId], references: [id])
+  provider     ConnectionProvider
+  status       ConnectionStatus   @default(PENDING)
+  accessToken  String?            // store encrypted at the application layer before persisting
+  refreshToken String?
+  scope        String?
+  expiresAt    DateTime?
+  createdAt    DateTime           @default(now())
+  updatedAt    DateTime           @updatedAt
+
+  @@unique([businessId, provider])
+}
+
+model FilingSubmission {
+  id              String       @id @default(cuid())
+  businessId      String
+  business        Business     @relation(fields: [businessId], references: [id])
+  type            FilingType
+  status          FilingStatus @default(DRAFT)
+  payload         Json         // structured filing data before iXBRL/HMRC JSON transformation
+  externalRef     String?      // HMRC formBundleNumber / Companies House transaction id
+  errorDetail     String?
+  paidAt          DateTime?
+  submittedAt     DateTime?
+  completedAt     DateTime?
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+  invoice         UsageEvent?
+
+  @@index([businessId, type, status])
+}
+
+model UsageEvent {
+  id                 String            @id @default(cuid())
+  filingSubmissionId String            @unique
+  filingSubmission   FilingSubmission  @relation(fields: [filingSubmissionId], references: [id])
+  amountPence        Int
+  currency           String            @default("gbp")
+  stripePaymentIntentId String?
+  paid               Boolean           @default(false)
+  createdAt          DateTime          @default(now())
+}
